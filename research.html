@@ -485,8 +485,12 @@
     }
   });
 
-  fetch('research.json?v=2', { cache: 'no-cache' })
-    .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+  // Live library (edited in the owner editor), falling back to the bundled copy.
+  var LIVE = 'https://leleqtxxlxhztgxlhvwq.supabase.co/functions/v1/cp-library';
+  var getJson = function (u, opts) { return fetch(u, opts).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); };
+  getJson(LIVE, { cache: 'no-cache' })
+    .then(function (d) { if (!d || !Array.isArray(d.papers) || !d.papers.length) throw new Error('empty'); return d; })
+    .catch(function () { return getJson('research.json?v=2', { cache: 'no-cache' }); })
     .then(function (d) {
       DATA = d;
       d.topics.forEach(function (t) { TOPIC[t.id] = t; });

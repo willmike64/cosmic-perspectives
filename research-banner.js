@@ -5,6 +5,7 @@
   'use strict';
   var LIB = 'research.html';
   var DATA = 'research.json?v=2';
+  var LIVE = 'https://leleqtxxlxhztgxlhvwq.supabase.co/functions/v1/cp-library';
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   var CSS = [
@@ -176,8 +177,10 @@
       st.textContent = CSS;
       document.head.appendChild(st);
     }
-    fetch(DATA, { cache: 'no-cache' })
-      .then(function (r) { if (!r.ok) throw new Error('research.json ' + r.status); return r.json(); })
+    var getJson = function (u) { return fetch(u, { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error(u + ' ' + r.status); return r.json(); }); };
+    getJson(LIVE)
+      .then(function (d) { if (!d || !Array.isArray(d.papers) || !d.papers.length) throw new Error('empty'); return d; })
+      .catch(function () { return getJson(DATA); })
       .then(function (data) { build(host, data); sectionLinks(data); })
       .catch(function () { host.hidden = true; });
   });
