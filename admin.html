@@ -81,6 +81,13 @@ textarea.code{font-family:var(--mono);font-size:.8rem;min-height:22rem;white-spa
 .si:hover .mv,.si.on .mv{opacity:1}
 .si .mv button{background:none;border:none;color:var(--faint);cursor:pointer;font-size:.7rem;line-height:1;padding:2px 4px;border-radius:4px}
 .si .mv button:hover{color:var(--text);background:var(--surface-3)}
+.dtag{display:inline-block;margin-left:.4rem;font-family:var(--mono);font-size:.62rem;letter-spacing:.08em;text-transform:uppercase;padding:1px 6px;border-radius:999px;border:1px solid var(--border);color:var(--muted);vertical-align:1px}
+.dtag.req{color:var(--accent);border-color:rgba(212,170,90,.45)}.dtag.ready{color:var(--ok);border-color:rgba(108,197,154,.45)}
+.dnote{border:1px solid rgba(212,170,90,.35);background:var(--accent-dim);border-radius:var(--r);padding:.7rem .9rem;font-size:.9rem;line-height:1.5;color:var(--text);display:grid;gap:.45rem}
+.dnote p{margin:0}.dnote .row{display:flex;gap:.5rem;flex-wrap:wrap}
+.dnote details{font-size:.85rem;color:var(--muted)}.dnote ol{margin:.4rem 0 0;padding-left:2.4rem;max-height:14rem;overflow:auto}
+.side .btns{display:grid;gap:.5rem}
+.opt{display:flex;gap:.5rem;align-items:flex-start;font-size:.9rem;color:var(--text);cursor:pointer}.opt input{margin-top:.25rem}
 .lock{font-size:.7rem;color:var(--faint);margin-left:.3rem}
 .mobile-pick{display:none}
 
@@ -218,10 +225,12 @@ textarea.code{font-family:var(--mono);font-size:.8rem;min-height:22rem;white-spa
       <aside class="side">
         <h2>Sections</h2>
         <ul class="slist" id="slist"></ul>
-        <button class="btn" id="new-sec">＋ New section</button>
+        <div class="btns"><button class="btn" id="new-sec">＋ New section</button><button class="btn" id="rw-side">✦ Research &amp; write</button></div>
+        <h2 id="dhead" hidden>Drafts</h2>
+        <ul class="slist" id="dlist"></ul>
       </aside>
       <div class="ed" id="ed">
-        <div class="mobile-pick"><select class="in" id="mpick"></select><button class="btn" id="new-sec-m">＋ New</button></div>
+        <div class="mobile-pick"><select class="in" id="mpick"></select><button class="btn" id="new-sec-m">＋ New</button><button class="btn" id="rw-m">✦ Research</button></div>
         <div id="ed-body" style="display:contents">
           <div class="loading" id="ed-loading"><span class="spin"></span> Loading sections…</div>
         </div>
@@ -387,6 +396,7 @@ document.querySelectorAll('.tab').forEach(function(t){t.addEventListener('click'
 var OV=null;
 async function loadOverview(keep){
   try{OV=await api('overview')}catch(e){$('ed-body').innerHTML='<div class="empty"><div><p>Couldn\u2019t load the sections.</p><p style="color:var(--faint)">'+esc(e.message)+'</p><button class="btn" id="retry">Try again</button></div></div>';var rb=$('retry');if(rb)rb.onclick=function(){loadOverview()};return}
+  await loadDrafts(true);
   renderList();
   var want=keep||(CUR&&CUR.id)||(OV.sections.find(function(s){return!s.locked})||{}).id;
   if(!keep&&CUR&&CUR.isNew)return;
@@ -408,9 +418,23 @@ function renderList(){
     ul.appendChild(li);
     var o=el('option',{value:s.id},esc(secLabel(s)));if(CUR&&CUR.id===s.id)o.selected=true;mp.appendChild(o);
   });
-  if(CUR&&CUR.isNew){var o=el('option',{value:CUR.id,selected:''},'New: '+esc(CUR.title));mp.appendChild(o)}
+  if(CUR&&CUR.isNew&&!CUR.draftId){var o=el('option',{value:CUR.id,selected:''},'New: '+esc(CUR.titleText));mp.appendChild(o)}
+  renderDrafts();
 }
-$('mpick').addEventListener('change',function(){openSection(this.value)});
+var DRAFTS=[];
+async function loadDrafts(quiet){try{var r=await api('draft_list');DRAFTS=r.drafts||[]}catch(e){if(!quiet)toast('Couldn\u2019t load drafts: '+e.message,true)}renderDrafts()}
+function draftTag(d){return d.status==='requested'?'<span class="dtag req">Research requested</span>':(d.status==='ready'?'<span class="dtag ready">Ready to review</span>':'<span class="dtag">Draft</span>')}
+function renderDrafts(){
+  var ul=$('dlist');if(!ul)return;ul.innerHTML='';$('dhead').hidden=!DRAFTS.length;
+  var mp=$('mpick');
+  DRAFTS.forEach(function(d){
+    var li=el('li',{class:'si'+(CUR&&CUR.draftId===d.id?' on':'')});
+    var b=el('button',{class:'pick',type:'button',title:d.brief||d.title},esc(d.title)+draftTag(d));
+    b.addEventListener('click',function(){openDraft(d.id)});li.appendChild(b);ul.appendChild(li);
+    if(mp){var o=el('option',{value:'@'+d.id},'Draft: '+esc(d.title));if(CUR&&CUR.draftId===d.id)o.selected=true;mp.appendChild(o)}
+  });
+}
+$('mpick').addEventListener('change',function(){if(this.value.charAt(0)==='@')openDraft(this.value.slice(1));else openSection(this.value)});
 async function moveSection(s,dir){
   if(!(await guardLeave()))return;
   var ok=await confirmBox('Move \u201c'+secLabel(s)+'\u201d '+dir+'?','This reorders the section on the live site and in the contents menu right away. Section numbers in the headings don\u2019t renumber themselves, so you may want to update them after.','Move it');
@@ -463,7 +487,7 @@ function editorShell(){
   var body=$('ed-body');body.innerHTML='';
   var head=el('div',{class:'ed-head'});
   var tr=el('div',{class:'ed-title-row'});
-  tr.appendChild(el('p',{class:'eyebrow'},s.isNew?'New section · not yet saved':(locked?'Read only':'Editing')));
+  tr.appendChild(el('p',{class:'eyebrow'},s.draftId?'Draft · not on the site':(s.isNew?'New section · not yet saved':(locked?'Read only':'Editing'))));
   tr.appendChild(el('h1',null,esc(s.titleText||s.id)));
   head.appendChild(tr);
   if(locked){
@@ -482,7 +506,7 @@ function editorShell(){
     g.appendChild(field('Contents label','f-toc',s.toc,'13. My new section'));
     g.appendChild(field('Top menu label','f-nav',s.nav,'Short name'));
   }
-  head.appendChild(g);body.appendChild(head);
+  head.appendChild(g);if(s.draftId||s.brief)head.appendChild(draftNote());body.appendChild(head);
   ['f-num','f-tag','f-h2','f-toc','f-nav'].forEach(function(id){var i=$(id);if(i)i.addEventListener('input',markDirty)});
 
   var tools=el('div',{class:'tools',role:'toolbar','aria-label':'Formatting'});
@@ -493,14 +517,16 @@ function editorShell(){
     var b=el('button',{class:'tb',type:'button',title:t[2],'aria-label':t[2],'data-cmd':t[0]},t[1]);
     b.addEventListener('mousedown',function(e){e.preventDefault()});
     b.addEventListener('click',function(){cmd(t[0],b)});tools.appendChild(b)});
+  if(!isSources){tools.appendChild(el('span',{class:'sep'}));var rw=el('button',{class:'tb',type:'button',style:'color:var(--accent)',title:'Ask Computer to research and write this section'},'✦ Research &amp; write');rw.addEventListener('click',function(){researchDialog()});tools.appendChild(rw)}
   if(isSources){tools.appendChild(el('span',{class:'sep'}));var as=el('button',{class:'tb',type:'button',style:'color:var(--accent)'},'＋ Add source');as.addEventListener('click',addSource);tools.appendChild(as)}
   body.appendChild(tools);
   var cw=el('div',{class:'canvas-wrap'});FRAME=el('iframe',{id:'canvas',title:'Section editor'});cw.appendChild(FRAME);body.appendChild(cw);
   var bar=el('div',{class:'savebar'});
   bar.appendChild(el('span',{class:'state',id:'sstate'},s.isNew?'Not saved yet':'No unsaved changes'));
   var pv=el('button',{class:'btn',type:'button'},'Preview page');pv.onclick=previewPage;bar.appendChild(pv);
-  var ds=el('button',{class:'btn btn--ghost',type:'button',id:'sdiscard'},s.isNew?'Cancel':'Discard');ds.onclick=discard;bar.appendChild(ds);
-  var sv=el('button',{class:'btn btn--gold',type:'button',id:'ssave'},s.isNew?'Publish new section':'Save to live site');sv.onclick=saveSection;bar.appendChild(sv);
+  var ds=el('button',{class:'btn btn--ghost',type:'button',id:'sdiscard'},s.draftId?'Close':(s.isNew?'Cancel':'Discard'));ds.onclick=discard;bar.appendChild(ds);
+  if(!isSources){var dr=el('button',{class:'btn',type:'button',id:'sdraft'},s.draftId?'Save draft':'Save as draft');dr.onclick=function(){saveDraft()};bar.appendChild(dr)}
+  var sv=el('button',{class:'btn btn--gold',type:'button',id:'ssave'},s.isNew?'Publish new section':(s.draftId?'Publish changes':'Save to live site'));sv.onclick=saveSection;bar.appendChild(sv);
   body.appendChild(bar);
   mountFrame(false);updateState();
 }
@@ -604,7 +630,7 @@ function readHead(){
 }
 function current(){syncBlocks();readHead();return serialize(CUR.model)}
 function isDirty(){
-  if(!CUR||CUR.locked)return false;if(CUR.isNew)return true;
+  if(!CUR||CUR.locked)return false;if(CUR.draftId)return draftSnap()!==CUR.draftSer;if(CUR.isNew)return true;
   if(current()!==CUR.origSer)return true;
   if($('f-toc')&&$('f-toc').value!==CUR.toc)return true;
   if($('f-nav')&&$('f-nav').value!==CUR.nav)return true;
@@ -612,7 +638,7 @@ function isDirty(){
 }
 var dirtyT=0;
 function markDirty(){clearTimeout(dirtyT);dirtyT=setTimeout(function(){syncTop();updateState()},120)}
-function updateState(){var st=$('sstate');if(!st)return;var d=isDirty();st.textContent=CUR.isNew?'New section \u00b7 not on the site yet':(d?'Unsaved changes':'No unsaved changes');st.className='state'+(d?' dirty':'');$('ssave').disabled=!d;$('sdiscard').disabled=!d&&!CUR.isNew}
+function updateState(){var st=$('sstate');if(!st)return;var d=isDirty();st.textContent=CUR.draftId?(d?'Draft has unsaved changes':'Draft saved \u00b7 not on the site'):(CUR.isNew?'New section \u00b7 not on the site yet':(d?'Unsaved changes':'No unsaved changes'));st.className='state'+(d?' dirty':'');$('ssave').disabled=CUR.draftId?false:!d;$('sdiscard').disabled=!d&&!CUR.isNew&&!CUR.draftId;if($('sdraft'))$('sdraft').disabled=CUR.draftId?!d:false}
 async function guardLeave(){
   if(isDirty()){return !!(await confirmBox('Leave without saving?','Your changes to \u201c'+(CUR.titleText||CUR.id)+'\u201d haven\u2019t been saved to the site yet.','Discard changes',true))}
   if(LIB.dirty&&TAB==='library'){return !!(await confirmBox('Leave without saving?','You have unsaved library changes.','Discard changes',true))}
@@ -784,6 +810,7 @@ async function previewPage(){
 }
 
 async function discard(){
+  if(CUR.draftId){if(isDirty()&&!(await confirmBox('Close without saving?','Your latest changes to this draft haven\u2019t been saved.','Close draft',true)))return;CUR=null;renderList();var f0=OV.sections.find(function(s){return!s.locked});openSection(f0.id,true);return}
   if(CUR.isNew){CUR=null;renderList();var first=OV.sections.find(function(s){return!s.locked});openSection(first.id,true);return}
   if(!(await confirmBox('Discard your changes?','The section goes back to what\u2019s on the live site now.','Discard',true)))return;
   CUR.model=parseSection(CUR.rawHtml);editorShell();
@@ -794,18 +821,20 @@ async function saveSection(){
   var html=current();var toc=$('f-toc')?$('f-toc').value.trim():'';var nav=$('f-nav')?$('f-nav').value.trim():'';
   if(CUR.isNew){
     if(!toc||!nav){toast('Add a contents label and a top menu label so readers can find the new section.',true);return}
-    if(!(await confirmBox('Publish \u201c'+tmpText(CUR.model.h2)+'\u201d?','The new section goes live on all three member copies right away, with links in the contents and the top menu. A backup is kept so it can be undone from History.','Publish section')))return;
+    if(!(await confirmBox('Publish \u201c'+tmpText(CUR.model.h2)+'\u201d?','The new section goes live on all three member copies right away, with links in the contents and the top menu.'+srcNote()+' A backup is kept so it can be undone from History.','Publish section')))return;
+  }else if(CUR.draftId){
+    if(!(await confirmBox('Publish this draft?','This replaces \u201c'+(CUR.titleText)+'\u201d on the live site for every reader on all three member copies.'+srcNote()+' The previous version is saved in History.','Publish')))return;
   }else{
     if(!(await confirmBox('Save to the live site?','This updates \u201c'+(CUR.titleText)+'\u201d for every reader on all three member copies right away. The previous version is saved in History.','Save')))return;
   }
   var btn=$('ssave');btn.disabled=true;btn.innerHTML='<span class="spin"></span> Saving…';
   try{
-    var r=await api(CUR.isNew?'add_section':'save_section',{id:CUR.id,html:html,toc:toc,nav:nav,after:CUR.after||'',expected:CUR.isNew?undefined:CUR.expected});
+    var r=await api(CUR.isNew?'add_section':'save_section',{id:CUR.id,html:html,toc:toc,nav:nav,after:CUR.after||'',expected:CUR.isNew||CUR.draftId?undefined:CUR.expected,sources:CUR.sources&&CUR.sources.length?CUR.sources:undefined,draftId:CUR.draftId||undefined});
     var bad=(r.results||[]).filter(function(x){return !/saved|unchanged/.test(x)});
     toast(bad.length?'Saved, with notes: '+bad.join('; '):'Saved. Readers will see it the next time they open the page.');
     var id=CUR.id;CUR=null;await loadOverview(id);
   }catch(e){
-    btn.disabled=false;btn.textContent=CUR&&CUR.isNew?'Publish new section':'Save to live site';
+    btn.disabled=false;btn.textContent=CUR&&CUR.isNew?'Publish new section':(CUR&&CUR.draftId?'Publish changes':'Save to live site');
     if(e.code==='stale'){var re=await confirmBox('The page changed elsewhere','Someone (or another tab) saved this content since you opened it. Reload the section to get the latest version. Copy anything you want to keep first.','Reload section',true);if(re){openSection(CUR.id,true)}}
     else if(e.message!=='signed_out')toast('Not saved: '+e.message,true);
   }
@@ -839,6 +868,100 @@ async function newSection(){
   document.querySelectorAll('.si').forEach(function(x){x.classList.remove('on')});
 }
 $('new-sec').onclick=newSection;$('new-sec-m').onclick=newSection;
+
+
+/* ───────── drafts & research requests ───────── */
+function draftSnap(){return JSON.stringify([current(),$('f-toc')?$('f-toc').value:'',$('f-nav')?$('f-nav').value:''])}
+function srcNote(){var n=CUR.sources&&CUR.sources.length;return n?' It also adds '+n+' new source'+(n>1?'s':'')+' to the end of Sources, numbered to fit.':''}
+function draftNote(){
+  var s=CUR,box=el('div',{class:'dnote'});
+  if(s.draftStatus==='requested'){
+    box.appendChild(el('p',null,'<strong>Research requested.</strong> Computer will research this and write a draft here for you to review. Nothing goes on the site until you press Publish.'));
+  }else if(s.draftBy==='computer'){
+    box.appendChild(el('p',null,'<strong>Written by Computer for your review.</strong> Edit anything you like, save the draft, and publish when you\u2019re happy. Nothing is on the site yet.'));
+  }else box.appendChild(el('p',null,'<strong>Draft.</strong> Saved privately in the editor. Readers can\u2019t see it until you publish.'));
+  if(s.brief)box.appendChild(el('p',{style:'color:var(--muted)'},'<strong style="color:var(--text)">Brief:</strong> '+esc(s.brief)));
+  if(s.note)box.appendChild(el('p',{style:'color:var(--muted)'},'<strong style="color:var(--text)">Note from Computer:</strong> '+esc(s.note)));
+  if(s.sources&&s.sources.length){
+    var a=s.sources[0].num,z=s.sources[s.sources.length-1].num;
+    var dt=el('details');dt.appendChild(el('summary',null,s.sources.length+' new sources ('+a+'\u2013'+z+') are added to Sources when you publish'));
+    var ol=el('ol');s.sources.forEach(function(x){var li=el('li',{value:x.num},x.html);ol.appendChild(li)});dt.appendChild(ol);box.appendChild(dt);
+  }
+  var row=el('div',{class:'row'});
+  var rq=el('button',{class:'btn btn--sm',type:'button'},s.draftStatus==='requested'?'Edit request':'Ask for changes');rq.onclick=function(){researchDialog(true)};row.appendChild(rq);
+  if(s.draftId){var del=el('button',{class:'btn btn--sm btn--danger',type:'button'},'Delete draft');del.onclick=deleteDraft;row.appendChild(del)}
+  box.appendChild(row);return box;
+}
+function draftPayload(extra){
+  var html=current();
+  var d={title:(CUR.model.h2!=null?tmpText(CUR.model.h2):CUR.titleText)||'Untitled draft',kind:CUR.isNew?'new':'edit',sectionId:CUR.id,after:CUR.after||'',
+    toc:$('f-toc')?$('f-toc').value.trim():CUR.toc,nav:$('f-nav')?$('f-nav').value.trim():CUR.nav,html:html,sources:CUR.sources||[],brief:CUR.brief||'',
+    status:CUR.draftStatus||'draft',by:CUR.draftBy||'you'};
+  for(var k in extra)d[k]=extra[k];return d;
+}
+async function saveDraft(extra,quiet){
+  var btn=$('sdraft');if(btn){btn.disabled=true;btn.innerHTML='<span class="spin"></span> Saving…'}
+  try{
+    var d=draftPayload(extra||{});
+    var r=await api('draft_save',{id:CUR.draftId||undefined,draft:d});
+    CUR.draftId=r.id;CUR.draftStatus=d.status;CUR.brief=d.brief;CUR.isNew=d.kind==='new';CUR.titleText=d.title;
+    await loadDrafts(true);editorShell();CUR.draftSer=draftSnap();updateState();renderList();
+    if(!quiet)toast('Draft saved. It\u2019s private until you publish it.');
+    return true;
+  }catch(e){if(btn){btn.disabled=false;btn.textContent='Save draft'}if(e.message!=='signed_out')toast('Draft not saved: '+e.message,true);return false}
+}
+async function openDraft(id){
+  if(!(await guardLeave())){renderList();return}
+  $('ed-body').innerHTML='<div class="loading"><span class="spin"></span> Opening draft…</div>';
+  try{
+    var r=await api('draft_get',{id:id});var d=r.draft;
+    var model=parseSection(d.html);
+    CUR={id:d.sectionId,model:model,rawHtml:d.html,isNew:d.kind!=='edit',after:d.after,toc:d.toc||'',nav:d.nav||'',titleText:d.title,
+      draftId:id,draftStatus:d.status,draftBy:d.by,brief:d.brief||'',note:d.note||'',sources:d.sources||[]};
+    if(!CUR.isNew){var m=OV.sections.find(function(x){return x.id===d.sectionId});if(!m){toast('The section this draft edits no longer exists. It will publish as a new section.',true);CUR.isNew=true}}
+    renderList();editorShell();CUR.draftSer=draftSnap();updateState();
+  }catch(e){if(e.message!=='signed_out')$('ed-body').innerHTML='<div class="empty"><p>Couldn\u2019t open that draft: '+esc(e.message)+'</p></div>'}
+}
+async function deleteDraft(){
+  if(!(await confirmBox('Delete this draft?','\u201c'+CUR.titleText+'\u201d and its notes are removed from the editor. The live site isn\u2019t affected.','Delete draft',true)))return;
+  try{await api('draft_delete',{id:CUR.draftId});toast('Draft deleted.');CUR=null;await loadDrafts(true);renderList();var f0=OV.sections.find(function(s){return!s.locked});openSection(f0.id,true)}catch(e){toast(e.message,true)}
+}
+function textOf(html){var d=document.createElement('div');d.innerHTML=html;return d.textContent.replace(/\s+/g,' ').trim()}
+async function researchDialog(editing){
+  var here=CUR&&!CUR.locked&&CUR.id!=='sources'?CUR:null;
+  var seed='';if(here&&!here.brief){seed=here.model.blocks.map(function(b){return textOf(b.html)}).join(' ').slice(0,600);if(/^Start writing here\.?$/.test(seed))seed=''}
+  var prev=(here&&here.req)||{};
+  var bx=el('div',{style:'display:grid;gap:.75rem'});
+  var tl=el('label',{class:'f'},'What should Computer research and write about?');var ta=el('textarea',{class:'in',id:'rw-brief',rows:'4',placeholder:'e.g. Whether quantum effects in the brain could connect to the subconscious, with the newest research'});ta.value=(here&&here.brief)||seed;tl.appendChild(ta);bx.appendChild(tl);
+  var wl=el('div',{class:'f'},'Where should it go?');
+  var opts=[];if(here)opts.push(['this',here.isNew?'Write this new section (\u201c'+esc(here.titleText||'')+'\u201d)':'Rewrite or expand \u201c'+esc(here.titleText||'')+'\u201d']);opts.push(['new','A brand-new section']);
+  opts.forEach(function(o,i){var l=el('label',{class:'opt'},'<input type="radio" name="rw-where" value="'+o[0]+'"'+(i===0?' checked':'')+'> <span>'+o[1]+'</span>');wl.appendChild(l)});bx.appendChild(wl);
+  var dl=el('label',{class:'f'},'How deep?');var ds=el('select',{class:'in',id:'rw-depth'});[['deep','Deep dive \u00b7 newest peer-reviewed research, full citations'],['update','Quick update \u00b7 add the latest findings'],['plain','Plain-language explainer']].forEach(function(o){ds.appendChild(el('option',{value:o[0]},o[1]))});dl.appendChild(ds);bx.appendChild(dl);
+  var ll=el('label',{class:'f'},'Length');var ls=el('select',{class:'in',id:'rw-len'});[['about 800 words','Short (about 800 words)'],['about 1,500 words','Medium (about 1,500 words)'],['about 2,500 words','Long (about 2,500 words)']].forEach(function(o,i){var op=el('option',{value:o[0]},o[1]);if(i===1)op.selected=true;ls.appendChild(op)});ll.appendChild(ls);bx.appendChild(ll);
+  bx.appendChild(field('Anything else? (optional)','rw-notes','','e.g. Keep my opening line. Link to the Consciousness section.'));
+  var r=await dialog({title:'Research & write',text:'Computer researches the topic and writes a draft in the site\u2019s style, with sources. It lands here as a draft for you to read and edit. Nothing goes live until you publish.',body:bx,
+    collect:function(){var w=document.querySelector('input[name=rw-where]:checked');return{brief:$('rw-brief').value.trim(),where:w?w.value:'new',depth:$('rw-depth').value,len:$('rw-len').value,notes:$('rw-notes').value.trim()}},
+    validate:function(){return $('rw-brief').value.trim()?'':'Describe what you\u2019d like researched.'},
+    buttons:[{label:'Cancel',value:null},{label:'Send request',value:true,cls:'btn--gold'}]});
+  if(!r)return;
+  var depthTxt={deep:'Deep dive',update:'Quick update',plain:'Plain-language explainer'}[r.depth];
+  var brief=r.brief+' \u2014 '+depthTxt+', '+r.len+'.'+(r.notes?' Notes: '+r.notes:'');
+  if(r.where==='this'&&here){
+    CUR.brief=brief;CUR.draftStatus='requested';
+    var ok=await saveDraft({status:'requested',brief:brief},true);if(!ok)return;
+  }else{
+    if(!(await guardLeave()))return;
+    var t=r.brief.split(/[.\n]/)[0].slice(0,70)||'New research section';
+    var id='research-'+Date.now().toString(36);
+    var html='<section class="section" id="'+id+'">\n          <div class="section-label">\n            <span class="section-label__num"></span>\n            <div class="section-label__line"></div>\n            <span class="section-label__tag">New research</span>\n          </div>\n          <h2>'+esc(t)+'</h2>\n\n          <p>Computer will write this section.</p>\n        </section>';
+    var last=OV.sections.filter(function(s){return s.id!=='sources'}).slice(-1)[0];
+    CUR={id:id,model:parseSection(html),rawHtml:html,isNew:true,after:last?last.id:'',toc:t,nav:t.split(/\s+/).slice(0,2).join(' '),titleText:t,brief:brief,draftStatus:'requested'};
+    editorShell();var ok2=await saveDraft({status:'requested',brief:brief},true);if(!ok2)return;
+  }
+  var msg='Your request is saved with the draft \u201c'+esc(CUR.titleText)+'\u201d. To start it, tell Computer in your Cosmic Perspectives chat: <strong>\u201cRun my research requests.\u201d</strong> The draft will appear here marked \u201cReady to review.\u201d';
+  await dialog({title:'Request saved',text:'',body:el('p',{style:'margin:0;line-height:1.55'},msg),buttons:[{label:'Copy message',value:'copy'},{label:'Done',value:true,cls:'btn--gold'}]}).then(function(v){if(v==='copy'){try{navigator.clipboard.writeText('Run my research requests.');toast('Copied.')}catch(e){}}});
+}
+$('rw-side').onclick=function(){researchDialog()};$('rw-m').onclick=function(){researchDialog()};
 
 /* ───────── library ───────── */
 var LIB={data:null,orig:'',expected:null,sel:null,dirty:false,changed:{}};
