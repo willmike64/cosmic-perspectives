@@ -50,6 +50,10 @@ textarea.code{font-family:var(--mono);font-size:.8rem;min-height:22rem;white-spa
 .card form{display:grid;gap:.9rem}
 .msg{font-size:.88rem;min-height:1.2em;margin:0}
 .msg.err{color:var(--danger)}.msg.ok{color:var(--ok)}
+.linkbtn{background:none;border:0;padding:0;color:var(--muted);text-decoration:underline;font:inherit;font-size:.88rem;cursor:pointer;justify-self:start}
+.linkbtn:hover{color:var(--text)}
+#fp-form{display:grid;gap:.9rem}#fp-form[hidden]{display:none}
+.step{font-size:.9rem;color:var(--muted);line-height:1.45}.step b{color:var(--text)}
 
 /* app shell */
 #app{display:grid;grid-template-rows:auto 1fr;height:100%}
@@ -175,6 +179,20 @@ textarea.code{font-family:var(--mono);font-size:.8rem;min-height:22rem;white-spa
       <label class="f">Password<input class="in" id="si-pass" type="password" autocomplete="current-password" required /></label>
       <button class="btn btn--gold" type="submit" id="si-btn">Sign in</button>
       <p class="msg" id="si-msg" role="status"></p>
+      <button class="linkbtn" type="button" id="fp-open">Forgot your password?</button>
+    </form>
+    <form id="fp-form" hidden autocomplete="off">
+      <p class="sub" style="margin:0">Set a new Family Hub password in two steps.</p>
+      <div class="step"><b>1.</b> Send yourself a reset email.</div>
+      <label class="f">Email<input class="in" id="fp-email" type="email" autocomplete="username" /></label>
+      <button class="btn" type="button" id="fp-send">Email me a reset link</button>
+      <div class="step"><b>2.</b> In the email, <b>don’t click the link</b>. Right-click it (or press and hold on a phone), choose <b>Copy link</b>, and paste it here. If you already clicked it and landed on a page that won’t load, copy that page’s full web address instead.</div>
+      <label class="f">Link from the email<input class="in" id="fp-link" type="text" spellcheck="false" placeholder="https://leleqtxxlxhztgxlhvwq.supabase.co/auth/v1/verify?…" /></label>
+      <label class="f">New password (at least 8 characters)<input class="in" id="fp-pass" type="password" autocomplete="new-password" /></label>
+      <label class="f">New password again<input class="in" id="fp-pass2" type="password" autocomplete="new-password" /></label>
+      <button class="btn btn--gold" type="submit" id="fp-btn">Set new password and sign in</button>
+      <p class="msg" id="fp-msg" role="status"></p>
+      <button class="linkbtn" type="button" id="fp-back">← Back to sign-in</button>
     </form>
   </div>
 </main>
@@ -313,6 +331,46 @@ $('si-form').addEventListener('submit',async function(e){
   if(r.error){m.className='msg err';m.textContent=/confirm/i.test(r.error.message)?'Please confirm your email first.':'That email and password didn\u2019t match your Family Hub account.';return}
   m.textContent='';$('si-pass').value='';enter();
 });
+/* ───────── forgot password ───────── */
+function fpMsg(t,ok){var m=$('fp-msg');m.className='msg '+(ok?'ok':'err');m.textContent=t}
+$('fp-open').addEventListener('click',function(){$('si-form').hidden=true;$('fp-form').hidden=false;$('fp-email').value=$('si-email').value;fpMsg('',true)});
+$('fp-back').addEventListener('click',function(){$('fp-form').hidden=true;$('si-form').hidden=false});
+$('fp-send').addEventListener('click',async function(){
+  var em=$('fp-email').value.trim();if(!em){fpMsg('Type your email first.');return}
+  $('fp-send').disabled=true;fpMsg('Sending\u2026',true);
+  var r=await sb.auth.resetPasswordForEmail(em,{redirectTo:location.origin+location.pathname});
+  $('fp-send').disabled=false;
+  if(r.error){fpMsg(/rate|seconds|once every/i.test(r.error.message)?'An email was sent very recently. Please wait a minute, then try again, or use the one you already have.':'Couldn\u2019t send the email: '+r.error.message);return}
+  fpMsg('Sent. Check your inbox (and spam) for \u201cReset Your Password\u201d, then do step 2.',true);
+});
+function parseLink(raw){
+  raw=(raw||'').trim();if(!raw)return null;var u;try{u=new URL(raw)}catch(e){return null}
+  var q=u.searchParams,h=new URLSearchParams((u.hash||'').replace(/^#/,''));
+  if(h.get('access_token')&&h.get('refresh_token'))return{session:{access_token:h.get('access_token'),refresh_token:h.get('refresh_token')}};
+  var err=h.get('error_description')||q.get('error_description');if(err)return{error:err.replace(/\+/g,' ')};
+  var t=q.get('token')||q.get('token_hash');if(t)return{token_hash:t,type:q.get('type')||'recovery'};
+  return null;
+}
+$('fp-form').addEventListener('submit',async function(e){
+  e.preventDefault();
+  var link=parseLink($('fp-link').value),p1=$('fp-pass').value,p2=$('fp-pass2').value;
+  if(!link){fpMsg('That doesn\u2019t look like the link from the email. Copy the whole link and paste it again.');return}
+  if(link.error){fpMsg('That link has expired or was already used ('+link.error+'). Send a new email in step 1.');return}
+  if(p1.length<8){fpMsg('Please use at least 8 characters.');return}
+  if(p1!==p2){fpMsg('The two passwords don\u2019t match.');return}
+  $('fp-btn').disabled=true;fpMsg('Checking the link\u2026',true);
+  var r=link.session?await sb.auth.setSession(link.session):await sb.auth.verifyOtp({token_hash:link.token_hash,type:link.type==='magiclink'?'magiclink':'recovery'});
+  if(r.error){$('fp-btn').disabled=false;fpMsg('That link has expired or was already used. Send a new email in step 1, then paste the new link.');return}
+  fpMsg('Saving your new password\u2026',true);
+  var u=await sb.auth.updateUser({password:p1});
+  $('fp-btn').disabled=false;
+  if(u.error){fpMsg('The link worked, but the new password wasn\u2019t accepted: '+u.error.message);return}
+  $('fp-pass').value=$('fp-pass2').value=$('fp-link').value='';
+  fpMsg('Done. Your Family Hub password is changed everywhere, including the Elyria Workbench.',true);
+  $('fp-form').hidden=true;$('si-form').hidden=false;enter();
+});
+/* If the reset email ever does redirect back here, finish automatically. */
+(function(){var l=parseLink(location.href);if(l&&(l.session||l.token_hash)){$('si-form').hidden=true;$('fp-form').hidden=false;$('fp-link').value=location.href;history.replaceState(null,'',location.pathname);fpMsg('Your reset link is filled in. Choose a new password below.',true)}})();
 $('signout').addEventListener('click',async function(){if(!(await guardLeave()))return;await sb.auth.signOut();location.reload()});
 sb.auth.getSession().then(function(r){if(r&&r.data&&r.data.session)enter()});
 
